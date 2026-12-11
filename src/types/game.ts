@@ -118,6 +118,7 @@ export interface WordItem {
   zh: string;
   pos: PosType;
   subTag?: string;
+  tags?: string[];
   grade?: string;
   visual: VisualAsset;
   microAnim: MicroAnimType;

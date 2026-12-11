@@ -1,4 +1,5 @@
 import { WordItem } from '../types/game';
+import { CORE_DAILY_TAG } from './colors';
 import { FRY_SIGHT_WORDS } from './frySightWords';
 
 /**
@@ -232,9 +233,59 @@ const CORE_WORDS: WordItem[] = [
   { id: 'time-everyday', text: 'every day', zh: '每天', pos: 'time', subTag: '頻率與節日', grade: 'G1-2', visual: { type: 'emoji', value: '📅' }, microAnim: 'pulse', tense: 'present', timeMood: 'noon' },
   { id: 'time-weekend', text: 'weekends', zh: '週末', pos: 'time', subTag: '頻率與節日', grade: 'G3-4', visual: { type: 'emoji', value: '🎈' }, microAnim: 'bounce', defaultPrep: 'on', tense: 'present', timeMood: 'party' },
   { id: 'time-party', text: 'birthday', zh: '生日', pos: 'time', subTag: '頻率與節日', grade: 'G1-2', visual: { type: 'emoji', value: '🎉' }, microAnim: 'sparkle', defaultPrep: 'on', defaultArticle: 'my', tense: 'present', timeMood: 'party' },
+
+  // 日常核心補充詞（確保所有基礎對話高頻詞齊全）
+  { id: 'verb-close', text: 'close', zh: '關上', pos: 'verb', subTag: '吃喝日常', grade: 'G1-2', visual: { type: 'emoji', value: '🚪' }, microAnim: 'shake', pastTense: 'closed', verbAction: 'wear' },
+  { id: 'adj-sad', text: 'sad', zh: '難過的', pos: 'adjective', subTag: '情緒與狀態', grade: 'G1-2', visual: { type: 'emoji', value: '😢' }, microAnim: 'float', adjEffect: 'sleepy' },
+  { id: 'adv-really', text: 'really', zh: '真的很', pos: 'adverb', subTag: '聲音程度', grade: 'G3-4', visual: { type: 'emoji', value: '❗' }, microAnim: 'pulse', adverbStyle: 'loud' },
+  { id: 'place-home', text: 'home', zh: '家裡', pos: 'place', subTag: '居家室內', grade: 'G1-2', visual: { type: 'emoji', value: '🏠' }, microAnim: 'pulse', defaultPrep: 'at', placeScene: 'bedroom' },
+  { id: 'noun-water-core', text: 'water', zh: '水', pos: 'noun', subTag: '食物飲料', grade: 'G1-2', visual: { type: 'emoji', value: '💧' }, microAnim: 'float', uncountable: true },
 ];
 
-/** Merge Core Elementary Words + Fry's 1-1000 Sight Words without duplicates per POS */
+/**
+ * Curated 50~100 high-frequency functional words (excluding nouns) for "日常核心",
+ * plus ~28 everyday nouns (which don't count toward the 50~100 limit).
+ */
+const DAILY_CORE_KEYS = new Set<string>([
+  // Pronouns (10)
+  'pronoun:i', 'pronoun:you', 'pronoun:he', 'pronoun:she', 'pronoun:it',
+  'pronoun:we', 'pronoun:they', 'pronoun:this', 'pronoun:that', 'pronoun:what',
+  // Auxiliaries / Be (9)
+  'auxiliary:am', 'auxiliary:is', 'auxiliary:are', 'auxiliary:was',
+  'auxiliary:do', 'auxiliary:can', 'auxiliary:will', "auxiliary:don't", "auxiliary:can't",
+  // Verbs (38 — includes get, wash, cook, read, write, sit, stand, run, walk + high-frequency everyday verbs)
+  'verb:get', 'verb:make', 'verb:go', 'verb:come', 'verb:take', 'verb:give', 'verb:put', 'verb:use',
+  'verb:see', 'verb:look', 'verb:hear', 'verb:know', 'verb:think', 'verb:feel', 'verb:want', 'verb:need',
+  'verb:like', 'verb:love', 'verb:find', 'verb:eat', 'verb:drink', 'verb:sleep', 'verb:buy',
+  'verb:ask', 'verb:tell', 'verb:help', 'verb:play', 'verb:try', 'verb:wait', 'verb:stop',
+  'verb:open', 'verb:close', 'verb:wash', 'verb:cook', 'verb:read', 'verb:write',
+  'verb:sit', 'verb:stand', 'verb:run', 'verb:walk',
+  // Adjectives (12)
+  'adjective:good', 'adjective:bad', 'adjective:big', 'adjective:small',
+  'adjective:happy', 'adjective:sad', 'adjective:hungry', 'adjective:hot',
+  'adjective:cold', 'adjective:new', 'adjective:old', 'adjective:cute',
+  // Adverbs (7)
+  'adverb:now', 'adverb:here', 'adverb:there', 'adverb:very',
+  'adverb:too', 'adverb:really', 'adverb:slowly',
+  // Prepositions (7)
+  'preposition:in', 'preposition:on', 'preposition:at', 'preposition:to',
+  'preposition:for', 'preposition:with', 'preposition:under',
+  // Conjunctions (5)
+  'conjunction:and', 'conjunction:but', 'conjunction:or', 'conjunction:because', 'conjunction:so',
+  // Determiners (4)
+  'determiner:the', 'determiner:a', 'determiner:an', 'determiner:some',
+  // Places & Times (6)
+  'place:home', 'place:school', 'place:park',
+  'time:today', 'time:tomorrow', 'time:yesterday',
+  // Everyday Subjects / Nouns (excluded from 50~100 count!)
+  'subject:dog', 'subject:cat', 'subject:boy', 'subject:girl', 'subject:teacher',
+  'noun:mother', 'noun:father', 'noun:friends', 'noun:water', 'noun:milk', 'noun:food',
+  'noun:apple', 'noun:banana', 'noun:cake', 'noun:book', 'noun:pencil', 'noun:ball',
+  'noun:bed', 'noun:car', 'noun:backpack', 'noun:room', 'noun:sun', 'noun:rain',
+  'noun:paper', 'noun:money', 'noun:music', 'noun:baby', 'noun:family', 'noun:house',
+]);
+
+/** Merge Core Elementary Words + Fry's 1-1000 Sight Words without duplicates per POS, attaching multi-tags */
 function mergeUniqueWords(core: WordItem[], fry: WordItem[]): WordItem[] {
   const seen = new Set<string>();
   const result: WordItem[] = [];
@@ -242,7 +293,14 @@ function mergeUniqueWords(core: WordItem[], fry: WordItem[]): WordItem[] {
     const key = `${w.pos}:${w.text.toLowerCase()}`;
     if (!seen.has(key)) {
       seen.add(key);
-      result.push(w);
+      const baseTags = w.tags && w.tags.length > 0 ? [...w.tags] : w.subTag ? [w.subTag] : [];
+      if (DAILY_CORE_KEYS.has(key) && !baseTags.includes(CORE_DAILY_TAG)) {
+        baseTags.unshift(CORE_DAILY_TAG);
+      }
+      result.push({
+        ...w,
+        tags: baseTags,
+      });
     }
   }
   return result;

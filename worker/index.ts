@@ -1,8 +1,14 @@
-// Cloudflare Worker: serves the static game (dist/) and the /api/tts natural-voice endpoint.
+// Cloudflare Worker: serves the static game (dist/), /api/tts natural voice, and /api/sync KV storage.
 import { generateSecMsGec, TRUSTED_CLIENT_TOKEN } from './secMsGec';
+
+interface KVNamespaceLike {
+  get: (key: string) => Promise<string | null>;
+  put: (key: string, value: string) => Promise<void>;
+}
 
 interface Env {
   ASSETS: { fetch: (req: Request) => Promise<Response> };
+  WORDBANK_KV?: KVNamespaceLike;
 }
 
 const VOICE_MAP: Record<string, string> = {
@@ -179,11 +185,69 @@ async function handleTts(request: Request, url: URL): Promise<Response> {
   }
 }
 
+const KV_STATE_KEY = 'wordbank_state_v1';
+const KV_PIN_KEY = 'parent_admin_pin_v1';
+
+async function handleSync(request: Request, env: Env): Promise<Response> {
+  const kv = env.WORDBANK_KV;
+  if (!kv) {
+    if (request.method === 'GET') {
+      return Response.json({ state: null, hasPin: false, kvConfigured: false });
+    }
+    return Response.json({ ok: false, error: 'WORDBANK_KV not bound' }, { status: 501 });
+  }
+
+  if (request.method === 'GET') {
+    const [rawState, existingPin] = await Promise.all([kv.get(KV_STATE_KEY), kv.get(KV_PIN_KEY)]);
+    let state = null;
+    if (rawState) {
+      try {
+        state = JSON.parse(rawState);
+      } catch {
+        state = null;
+      }
+    }
+    return Response.json(
+      { state, hasPin: Boolean(existingPin), kvConfigured: true },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  if (request.method === 'PUT') {
+    const providedPin = (request.headers.get('X-Admin-Pin') || '').trim();
+    const existingPin = await kv.get(KV_PIN_KEY);
+
+    if (existingPin) {
+      if (!providedPin) {
+        return Response.json({ ok: false, error: 'PIN required' }, { status: 401 });
+      }
+      if (providedPin !== existingPin) {
+        return Response.json({ ok: false, error: 'Invalid PIN' }, { status: 403 });
+      }
+    } else {
+      if (providedPin.length < 4) {
+        return Response.json({ ok: false, error: 'Set at least a 4-digit PIN' }, { status: 401 });
+      }
+      await kv.put(KV_PIN_KEY, providedPin);
+    }
+
+    const bodyText = await request.text();
+    JSON.parse(bodyText); // validate JSON
+    await kv.put(KV_STATE_KEY, bodyText);
+    return Response.json({ ok: true });
+  }
+
+  return new Response('Method not allowed', { status: 405 });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/api/tts') {
       return handleTts(request, url);
+    }
+    if (url.pathname === '/api/sync') {
+      return handleSync(request, env);
     }
     return env.ASSETS.fetch(request);
   },

@@ -57,6 +57,9 @@ interface SettingsModalProps {
   onResetWords: () => void;
   onAddSubTag: (pos: PosType, tag: string) => void;
   onAddStories: (newStories: StoryTemplate[]) => void;
+  syncStatus?: string;
+  kvConfigured?: boolean;
+  onOpenPinPrompt?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -77,6 +80,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onResetWords,
   onAddSubTag,
   onAddStories,
+  syncStatus,
+  kvConfigured,
+  onOpenPinPrompt,
 }) => {
   const { posColors, setPosColor, resetColors, swatches } = useThemeColors();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
@@ -453,6 +459,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onDeleteWord={onDeleteWord}
               onAddSubTag={onAddSubTag}
               onResetWords={onResetWords}
+              syncStatus={syncStatus}
+              kvConfigured={kvConfigured}
+              onOpenPinPrompt={onOpenPinPrompt}
             />
           )}
 

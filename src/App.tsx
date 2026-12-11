@@ -1,13 +1,22 @@
-import React, { useState } from 'react';
-import { BookMarked, BookOpen, Blocks, Camera, Palette, Settings } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { BookMarked, BookOpen, Blocks, Camera, Lock, Palette, Settings } from 'lucide-react';
 import { ThemeProvider, useThemeColors } from './context/ThemeContext';
-import { DEFAULT_SUB_TAGS, POS_META, POS_ORDER } from './data/colors';
+import { DEFAULT_SUB_TAGS, getWordTags, POS_META, POS_ORDER } from './data/colors';
 import { INITIAL_STORIES } from './data/stories';
 import { INITIAL_WORDS } from './data/words';
 import { SentenceLab } from './components/SentenceLab';
 import { SettingsModal, SettingsTab } from './components/SettingsModal';
 import { StoryTheater } from './components/StoryTheater';
 import { LegoLogoDoodle, VoiceDoodleIcon } from './components/doodles/UiDoodles';
+import {
+  fetchCloudState,
+  getSavedPin,
+  loadLocalCache,
+  saveCloudState,
+  saveLocalCache,
+  setSavedPin,
+  SyncedWordbankState,
+} from './engine/cloudSync';
 import { speakWord } from './engine/speech';
 import {
   DifficultyLevel,
@@ -32,12 +41,107 @@ const GameShell: React.FC = () => {
   const [difficulty, setDifficulty] = useState<DifficultyLevel>(2);
   const [speechSpeed, setSpeechSpeed] = useState<SpeechSpeed>('normal');
   const [voicePersona, setVoicePersona] = useState<VoicePersona>('kid');
-  const [words, setWords] = useState<WordItem[]>(INITIAL_WORDS);
-  const [subTags, setSubTags] = useState<SubTagMap>(DEFAULT_SUB_TAGS);
+
+  // Hydrate instantly from local cache if available, then sync with Cloudflare KV
+  const [words, setWords] = useState<WordItem[]>(() => loadLocalCache()?.words || INITIAL_WORDS);
+  const [subTags, setSubTags] = useState<SubTagMap>(
+    () => loadLocalCache()?.subTags || DEFAULT_SUB_TAGS
+  );
   const [stories, setStories] = useState<StoryTemplate[]>(INITIAL_STORIES);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+
+  // Cloud sync & Parent PIN state
+  const [kvConfigured, setKvConfigured] = useState(true);
+  const [hasPinOnServer, setHasPinOnServer] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<string>('');
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinInput, setPinInput] = useState(() => getSavedPin());
+  const [pinError, setPinError] = useState('');
+  const [pendingSyncState, setPendingSyncState] = useState<SyncedWordbankState | null>(null);
+
+  useEffect(() => {
+    fetchCloudState().then((res) => {
+      setKvConfigured(res.kvConfigured);
+      setHasPinOnServer(res.hasPin);
+      if (res.state) {
+        setWords(res.state.words);
+        setSubTags(res.state.subTags);
+        saveLocalCache(res.state);
+        setSyncStatus('已從雲端同步最新詞庫');
+      }
+    });
+  }, []);
+
+  const persistAndSync = async (nextWords: WordItem[], nextSubTags: SubTagMap) => {
+    const payload: SyncedWordbankState = {
+      words: nextWords,
+      subTags: nextSubTags,
+      updatedAt: Date.now(),
+    };
+    saveLocalCache(payload);
+    if (!kvConfigured) return;
+
+    const pin = getSavedPin();
+    if (!pin) {
+      setPendingSyncState(payload);
+      setPinError('');
+      setPinModalOpen(true);
+      return;
+    }
+
+    setSyncStatus('正在同步到雲端...');
+    const res = await saveCloudState(payload, pin);
+    if (res.ok) {
+      setHasPinOnServer(true);
+      setSyncStatus('已同步至手機 / 平板 / 電腦！');
+    } else if (res.reason === 'invalid_pin' || res.reason === 'pin_required') {
+      setPendingSyncState(payload);
+      setPinError('家長 PIN 碼不正確，請重新輸入');
+      setPinModalOpen(true);
+    } else if (res.reason === 'kv_not_configured') {
+      setKvConfigured(false);
+      setSyncStatus('已暫存於本機（尚未綁定雲端 KV）');
+    } else {
+      setSyncStatus('已暫存本機（雲端連線稍後再試）');
+    }
+  };
+
+  const handlePinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = pinInput.trim();
+    if (clean.length < 4) {
+      setPinError('請輸入至少 4 碼數字或密碼');
+      return;
+    }
+    setSavedPin(clean);
+    setPinError('');
+
+    const stateToSave = pendingSyncState || {
+      words,
+      subTags,
+      updatedAt: Date.now(),
+    };
+
+    const res = await saveCloudState(stateToSave, clean);
+    if (res.ok) {
+      setHasPinOnServer(true);
+      setPendingSyncState(null);
+      setPinModalOpen(false);
+      setSyncStatus('PIN 驗證成功，已同步至雲端！');
+    } else if (res.reason === 'invalid_pin') {
+      setSavedPin('');
+      setPinError('PIN 碼錯誤，請再試一次');
+    } else if (res.reason === 'kv_not_configured') {
+      setKvConfigured(false);
+      setPendingSyncState(null);
+      setPinModalOpen(false);
+    } else {
+      setPendingSyncState(null);
+      setPinModalOpen(false);
+    }
+  };
 
   const openSettings = (tab: SettingsTab) => {
     setSettingsTab(tab);
@@ -45,30 +149,85 @@ const GameShell: React.FC = () => {
   };
 
   const handleAddWords = (newWords: WordItem[]) => {
-    setWords((prev) => [...newWords, ...prev]);
+    const normalized = newWords.map((w) => ({
+      ...w,
+      tags: getWordTags(w),
+    }));
+    const nextWords = [...normalized, ...words];
+    setWords(nextWords);
+    persistAndSync(nextWords, subTags);
   };
 
   const handleUpdateWord = (updated: WordItem) => {
-    setWords((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
+    const nextWords = words.map((w) => (w.id === updated.id ? updated : w));
+    setWords(nextWords);
+    persistAndSync(nextWords, subTags);
   };
 
   const handleDeleteWord = (wordId: string) => {
-    setWords((prev) => prev.filter((w) => w.id !== wordId));
+    const nextWords = words.filter((w) => w.id !== wordId);
+    setWords(nextWords);
+    persistAndSync(nextWords, subTags);
   };
 
   const handleResetWords = () => {
     setWords(INITIAL_WORDS);
     setSubTags(DEFAULT_SUB_TAGS);
+    persistAndSync(INITIAL_WORDS, DEFAULT_SUB_TAGS);
   };
 
   const handleAddSubTag = (pos: PosType, tag: string) => {
     const clean = tag.trim();
     if (!clean) return;
-    setSubTags((prev) => {
-      const existing = prev[pos] || [];
-      if (existing.includes(clean)) return prev;
-      return { ...prev, [pos]: [...existing, clean] };
+    const existing = subTags[pos] || [];
+    if (existing.includes(clean)) return;
+    const nextSubTags = { ...subTags, [pos]: [...existing, clean] };
+    setSubTags(nextSubTags);
+    persistAndSync(words, nextSubTags);
+  };
+
+  const handleReorderSubTag = (pos: PosType, tag: string, direction: 'left' | 'right') => {
+    const list = [...(subTags[pos] || [])];
+    const idx = list.indexOf(tag);
+    if (idx < 0) return;
+    const swapIdx = direction === 'left' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= list.length) return;
+    [list[idx], list[swapIdx]] = [list[swapIdx], list[idx]];
+    const nextSubTags = { ...subTags, [pos]: list };
+    setSubTags(nextSubTags);
+    persistAndSync(words, nextSubTags);
+  };
+
+  const handleRenameSubTag = (pos: PosType, oldTag: string, newTag: string) => {
+    const clean = newTag.trim();
+    if (!clean || clean === oldTag) return;
+    const list = (subTags[pos] || []).map((t) => (t === oldTag ? clean : t));
+    const nextSubTags = { ...subTags, [pos]: Array.from(new Set(list)) };
+    const nextWords = words.map((w) => {
+      if (w.pos !== pos) return w;
+      const tags = getWordTags(w);
+      if (!tags.includes(oldTag)) return w;
+      const updatedTags = Array.from(new Set(tags.map((t) => (t === oldTag ? clean : t))));
+      return { ...w, tags: updatedTags, subTag: updatedTags[0] };
     });
+    setSubTags(nextSubTags);
+    setWords(nextWords);
+    persistAndSync(nextWords, nextSubTags);
+  };
+
+  const handleDeleteSubTag = (pos: PosType, tag: string) => {
+    const nextSubTags = {
+      ...subTags,
+      [pos]: (subTags[pos] || []).filter((t) => t !== tag),
+    };
+    const nextWords = words.map((w) => {
+      if (w.pos !== pos) return w;
+      const tags = getWordTags(w).filter((t) => t !== tag);
+      return { ...w, tags, subTag: tags[0] };
+    });
+    setSubTags(nextSubTags);
+    setWords(nextWords);
+    persistAndSync(nextWords, nextSubTags);
   };
 
   const handleAddStories = (newStories: StoryTemplate[]) => {
@@ -224,6 +383,9 @@ const GameShell: React.FC = () => {
             words={words}
             subTags={subTags}
             onAddSubTag={handleAddSubTag}
+            onReorderSubTag={handleReorderSubTag}
+            onRenameSubTag={handleRenameSubTag}
+            onDeleteSubTag={handleDeleteSubTag}
             difficulty={difficulty}
             speechSpeed={speechSpeed}
             voicePersona={voicePersona}
@@ -260,7 +422,60 @@ const GameShell: React.FC = () => {
         onResetWords={handleResetWords}
         onAddSubTag={handleAddSubTag}
         onAddStories={handleAddStories}
+        syncStatus={syncStatus}
+        kvConfigured={kvConfigured}
+        onOpenPinPrompt={() => {
+          setPinError('');
+          setPinModalOpen(true);
+        }}
       />
+
+      {/* Parent PIN Modal for Cross-Device Cloud Sync */}
+      {pinModalOpen && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handlePinSubmit}
+            className="bg-white w-full max-w-sm rounded-3xl border-2 border-indigo-200 p-5 shadow-2xl space-y-3"
+          >
+            <div className="flex items-center gap-2 text-indigo-950 font-black text-base">
+              <Lock className="w-5 h-5 text-indigo-600" />
+              <span>{hasPinOnServer ? '輸入家長 PIN 碼同步雲端' : '設定家長 PIN 碼（首次同步）'}</span>
+            </div>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              {hasPinOnServer
+                ? '為了避免其他人隨意修改詞庫，請輸入您設定的 4 位數 PIN 碼，驗證後此裝置會自動記住。'
+                : '設定一組 4 位數以上的家長密碼（例如 1234），之後在手機、平板或電腦修改詞庫時都會自動雲端同步！'}
+            </p>
+            <input
+              autoFocus
+              type="password"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              placeholder="輸入至少 4 碼 PIN..."
+              className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 focus:border-indigo-400 focus:outline-none text-sm font-bold tracking-widest"
+            />
+            {pinError && <p className="text-xs font-bold text-rose-600">{pinError}</p>}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingSyncState(null);
+                  setPinModalOpen(false);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-600 font-bold text-xs cursor-pointer"
+              >
+                先只存本機
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs cursor-pointer"
+              >
+                確認並同步
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

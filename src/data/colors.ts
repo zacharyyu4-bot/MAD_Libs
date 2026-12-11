@@ -222,20 +222,27 @@ export const POS_ORDER: PosType[] = [
   'determiner',
 ];
 
+export const CORE_DAILY_TAG = '日常核心';
+
 export const DEFAULT_SUB_TAGS: SubTagMap = {
-  subject: ['動物', '人物與職業', '奇幻角色', '食物飲料', '校園文具', '生活與玩具', '自然交通', 'Fry 常見詞'],
-  verb: ['吃喝日常', '運動動作', '互動與學習', 'Fry 常見詞'],
-  noun: ['食物飲料', '校園文具', '生活與玩具', '自然交通', '動物', '人物與職業', '奇幻角色', 'Fry 常見詞'],
-  adjective: ['大小外觀', '顏色', '情緒與狀態', 'Fry 常見詞'],
-  conjunction: ['並列轉折', '因果條件', '時間連接'],
-  adverb: ['速度節奏', '情緒與方式', '聲音程度', 'Fry 常見詞'],
-  preposition: ['上下內外', '前後旁邊', '方向與伴隨', 'Fry 常見詞'],
-  place: ['居家室內', '校園社區', '自然與奇幻', 'Fry 常見詞'],
-  time: ['一天時段', '過去與未來', '季節天氣', '頻率與節日', 'Fry 常見詞'],
-  pronoun: ['人稱主格', '受格與所有格', '指示與疑問', '不定代名詞'],
-  auxiliary: ['Be 動詞', '助動詞', '否定縮寫'],
-  determiner: ['冠詞', '數量與範圍', '數字序數'],
+  subject: [CORE_DAILY_TAG, '動物', '人物與職業', '奇幻角色', '食物飲料', '校園文具', '生活與玩具', '自然交通', 'Fry 常見詞'],
+  verb: [CORE_DAILY_TAG, '吃喝日常', '運動動作', '互動與學習', 'Fry 常見詞'],
+  noun: [CORE_DAILY_TAG, '食物飲料', '校園文具', '生活與玩具', '自然交通', '動物', '人物與職業', '奇幻角色', 'Fry 常見詞'],
+  adjective: [CORE_DAILY_TAG, '大小外觀', '顏色', '情緒與狀態', 'Fry 常見詞'],
+  conjunction: [CORE_DAILY_TAG, '並列轉折', '因果條件', '時間連接'],
+  adverb: [CORE_DAILY_TAG, '速度節奏', '情緒與方式', '聲音程度', 'Fry 常見詞'],
+  preposition: [CORE_DAILY_TAG, '上下內外', '前後旁邊', '方向與伴隨', 'Fry 常見詞'],
+  place: [CORE_DAILY_TAG, '居家室內', '校園社區', '自然與奇幻', 'Fry 常見詞'],
+  time: [CORE_DAILY_TAG, '一天時段', '過去與未來', '季節天氣', '頻率與節日', 'Fry 常見詞'],
+  pronoun: [CORE_DAILY_TAG, '人稱主格', '受格與所有格', '指示與疑問', '不定代名詞'],
+  auxiliary: [CORE_DAILY_TAG, 'Be 動詞', '助動詞', '否定縮寫'],
+  determiner: [CORE_DAILY_TAG, '冠詞', '數量與範圍', '數字序數'],
 };
+
+export function getWordTags(word: { subTag?: string; tags?: string[] }): string[] {
+  if (word.tags && word.tags.length > 0) return word.tags;
+  return word.subTag ? [word.subTag] : [];
+}
 
 export function getSwatchById(id: string): ColorSwatch {
   return CHILD_SAFE_COLORS.find((c) => c.id === id) ?? CHILD_SAFE_COLORS[0];

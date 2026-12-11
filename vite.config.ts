@@ -2,6 +2,8 @@ import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
+import fs from 'fs';
+import path from 'path';
 
 const VOICE_MAP: Record<string, string> = {
   kid: 'en-US-AnaNeural',
@@ -94,6 +96,67 @@ function edgeTtsPlugin(): Plugin {
     name: 'edge-neural-tts',
     configureServer(server) {
       server.middlewares.use(handleTtsMiddleware);
+      server.middlewares.use((req, res, next) => {
+        if (!req.url || !req.url.startsWith('/api/sync')) return next();
+        const syncFile = path.resolve('.local-sync.json');
+        const readStore = (): { state: unknown; pin: string } => {
+          try {
+            if (fs.existsSync(syncFile)) {
+              return JSON.parse(fs.readFileSync(syncFile, 'utf-8'));
+            }
+          } catch {
+            /* ignore */
+          }
+          return { state: null, pin: '' };
+        };
+
+        if (req.method === 'GET') {
+          const store = readStore();
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(
+            JSON.stringify({
+              state: store.state,
+              hasPin: Boolean(store.pin),
+              kvConfigured: true,
+            })
+          );
+          return;
+        }
+
+        if (req.method === 'PUT') {
+          const chunks: Buffer[] = [];
+          req.on('data', (c: Buffer) => chunks.push(c));
+          req.on('end', () => {
+            const store = readStore();
+            const providedPin = String(req.headers['x-admin-pin'] || '').trim();
+            if (store.pin && providedPin !== store.pin) {
+              res.statusCode = providedPin ? 403 : 401;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: false }));
+              return;
+            }
+            if (!store.pin && providedPin.length < 4) {
+              res.statusCode = 401;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: false }));
+              return;
+            }
+            const nextState = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+            fs.writeFileSync(
+              syncFile,
+              JSON.stringify({ state: nextState, pin: store.pin || providedPin })
+            );
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: true }));
+          });
+          return;
+        }
+
+        res.statusCode = 405;
+        res.end();
+      });
     },
     configurePreviewServer(server) {
       server.middlewares.use(handleTtsMiddleware);

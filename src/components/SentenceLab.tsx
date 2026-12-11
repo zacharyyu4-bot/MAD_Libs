@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Play, Shuffle, Trash2, Volume2, Sparkles } from 'lucide-react';
 import { useThemeColors } from '../context/ThemeContext';
-import { POS_META, POS_ORDER } from '../data/colors';
+import { getWordTags, POS_META, POS_ORDER } from '../data/colors';
 import { buildRenderedSentence, CoachFixAction } from '../engine/grammar';
 import {
   playActionSound,
@@ -34,6 +34,9 @@ interface SentenceLabProps {
   words: WordItem[];
   subTags: SubTagMap;
   onAddSubTag: (pos: PosType, tag: string) => void;
+  onReorderSubTag?: (pos: PosType, tag: string, direction: 'left' | 'right') => void;
+  onRenameSubTag?: (pos: PosType, oldTag: string, newTag: string) => void;
+  onDeleteSubTag?: (pos: PosType, tag: string) => void;
   difficulty: DifficultyLevel;
   speechSpeed: SpeechSpeed;
   voicePersona: VoicePersona;
@@ -43,6 +46,9 @@ export const SentenceLab: React.FC<SentenceLabProps> = ({
   words,
   subTags,
   onAddSubTag,
+  onReorderSubTag,
+  onRenameSubTag,
+  onDeleteSubTag,
   difficulty,
   speechSpeed,
   voicePersona,
@@ -78,9 +84,14 @@ export const SentenceLab: React.FC<SentenceLabProps> = ({
     }
   }, [difficulty]);
 
+  // Sticky sub-tag: stay on the last selected sub-tag when switching POS tabs (fallback to 'ALL' only if missing)
   React.useEffect(() => {
-    setActiveSubTag('ALL');
-  }, [activePos]);
+    if (activeSubTag === 'ALL') return;
+    const available = subTags[activePos] || [];
+    if (!available.includes(activeSubTag)) {
+      setActiveSubTag('ALL');
+    }
+  }, [activePos, subTags]);
 
   // Subject & Noun share the exact same combined word pool so kids can create hilarious sentences!
   const posWords = useMemo(() => {
@@ -100,7 +111,9 @@ export const SentenceLab: React.FC<SentenceLabProps> = ({
   const subTagCounts = useMemo(() => {
     const map: Record<string, number> = {};
     posWords.forEach((w) => {
-      if (w.subTag) map[w.subTag] = (map[w.subTag] || 0) + 1;
+      getWordTags(w).forEach((t) => {
+        map[t] = (map[t] || 0) + 1;
+      });
     });
     return map;
   }, [posWords]);
@@ -109,7 +122,7 @@ export const SentenceLab: React.FC<SentenceLabProps> = ({
     () =>
       activeSubTag === 'ALL'
         ? posWords
-        : posWords.filter((w) => w.subTag === activeSubTag),
+        : posWords.filter((w) => getWordTags(w).includes(activeSubTag)),
     [posWords, activeSubTag]
   );
 
@@ -483,13 +496,16 @@ export const SentenceLab: React.FC<SentenceLabProps> = ({
           })}
         </div>
 
-        {/* Sub-Tag Filter Bar + Inline Add Sub-Tag */}
+        {/* Sub-Tag Filter Bar + Inline Add & Reorder Sub-Tag */}
         <SubTagBar
           pos={activePos}
           tags={subTags[activePos] || []}
           activeTag={activeSubTag}
           onSelectTag={setActiveSubTag}
           onAddTag={onAddSubTag}
+          onReorderTag={onReorderSubTag}
+          onRenameTag={onRenameSubTag}
+          onDeleteTag={onDeleteSubTag}
           counts={subTagCounts}
           totalCount={posWords.length}
         />

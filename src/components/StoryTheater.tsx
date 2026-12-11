@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Clapperboard, Edit3, RotateCcw, Shuffle, Volume2 } from 'lucide-react';
 import { useThemeColors } from '../context/ThemeContext';
-import { POS_META } from '../data/colors';
+import { getWordTags, POS_META } from '../data/colors';
 import { buildRenderedSentence } from '../engine/grammar';
 import {
   playActionSound,
@@ -119,8 +119,12 @@ export const StoryTheater: React.FC<StoryTheaterProps> = ({
   const [activeSubTag, setActiveSubTag] = useState<string>('ALL');
 
   useEffect(() => {
-    setActiveSubTag('ALL');
-  }, [activePos]);
+    if (activeSubTag === 'ALL') return;
+    const available = subTags[activePos] || [];
+    if (!available.includes(activeSubTag)) {
+      setActiveSubTag('ALL');
+    }
+  }, [activePos, subTags]);
 
   const posWords = useMemo(() => {
     if (activePos === 'subject' || activePos === 'noun') {
@@ -139,7 +143,9 @@ export const StoryTheater: React.FC<StoryTheaterProps> = ({
   const subTagCounts = useMemo(() => {
     const map: Record<string, number> = {};
     posWords.forEach((w) => {
-      if (w.subTag) map[w.subTag] = (map[w.subTag] || 0) + 1;
+      getWordTags(w).forEach((t) => {
+        map[t] = (map[t] || 0) + 1;
+      });
     });
     return map;
   }, [posWords]);
@@ -148,7 +154,7 @@ export const StoryTheater: React.FC<StoryTheaterProps> = ({
     () =>
       activeSubTag === 'ALL'
         ? posWords
-        : posWords.filter((w) => w.subTag === activeSubTag),
+        : posWords.filter((w) => getWordTags(w).includes(activeSubTag)),
     [posWords, activeSubTag]
   );
 

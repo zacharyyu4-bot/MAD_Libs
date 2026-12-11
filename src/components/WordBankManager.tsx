@@ -1,6 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Pencil, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
-import { POS_META, POS_ORDER } from '../data/colors';
+import {
+  Check,
+  Cloud,
+  Lock,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Search,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { CORE_DAILY_TAG, getWordTags, POS_META, POS_ORDER } from '../data/colors';
 import {
   BodyRigType,
   PosType,
@@ -18,6 +29,9 @@ interface WordBankManagerProps {
   onDeleteWord: (wordId: string) => void;
   onAddSubTag: (pos: PosType, tag: string) => void;
   onResetWords: () => void;
+  syncStatus?: string;
+  kvConfigured?: boolean;
+  onOpenPinPrompt?: () => void;
 }
 
 export const WordBankManager: React.FC<WordBankManagerProps> = ({
@@ -27,6 +41,9 @@ export const WordBankManager: React.FC<WordBankManagerProps> = ({
   onDeleteWord,
   onAddSubTag,
   onResetWords,
+  syncStatus,
+  kvConfigured = true,
+  onOpenPinPrompt,
 }) => {
   const [filterPos, setFilterPos] = useState<PosType>('subject');
   const [search, setSearch] = useState('');
@@ -39,25 +56,55 @@ export const WordBankManager: React.FC<WordBankManagerProps> = ({
     return words.filter((w) => {
       if (w.pos !== filterPos) return false;
       if (!q) return true;
+      const allTags = getWordTags(w).join(' ').toLowerCase();
       return (
         w.text.toLowerCase().includes(q) ||
         w.zh.toLowerCase().includes(q) ||
-        (w.subTag || '').toLowerCase().includes(q)
+        allTags.includes(q)
       );
     });
   }, [words, filterPos, search]);
 
   const startEdit = (w: WordItem) => {
     setEditingId(w.id);
-    setEditDraft({ ...w });
+    setEditDraft({ ...w, tags: getWordTags(w) });
   };
 
   const saveEdit = () => {
     if (editDraft && editDraft.text.trim()) {
-      onUpdateWord({ ...editDraft, text: editDraft.text.trim(), zh: editDraft.zh.trim() || editDraft.text.trim() });
+      const cleanedTags = Array.from(new Set(getWordTags(editDraft)));
+      onUpdateWord({
+        ...editDraft,
+        text: editDraft.text.trim(),
+        zh: editDraft.zh.trim() || editDraft.text.trim(),
+        tags: cleanedTags,
+        subTag: cleanedTags[0],
+      });
     }
     setEditingId(null);
     setEditDraft(null);
+  };
+
+  const toggleWordCoreDaily = (w: WordItem) => {
+    const current = getWordTags(w);
+    const hasCore = current.includes(CORE_DAILY_TAG);
+    const nextTags = hasCore
+      ? current.filter((t) => t !== CORE_DAILY_TAG)
+      : [CORE_DAILY_TAG, ...current];
+    onUpdateWord({
+      ...w,
+      tags: nextTags,
+      subTag: nextTags[0],
+    });
+  };
+
+  const toggleDraftTag = (tag: string) => {
+    if (!editDraft) return;
+    const current = getWordTags(editDraft);
+    const next = current.includes(tag)
+      ? current.filter((t) => t !== tag)
+      : [...current, tag];
+    setEditDraft({ ...editDraft, tags: next, subTag: next[0] });
   };
 
   const handleAddSubTag = (e: React.FormEvent) => {
@@ -70,6 +117,28 @@ export const WordBankManager: React.FC<WordBankManagerProps> = ({
 
   return (
     <div className="space-y-3.5">
+      {/* Cloud Sync & Parent PIN Status Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-xs">
+        <div className="flex items-center gap-2 text-indigo-900 font-bold">
+          <Cloud className="w-4 h-4 text-indigo-600 shrink-0" />
+          <span>
+            {kvConfigured
+              ? syncStatus || '跨裝置雲端同步已啟用（手機／平板／電腦即時同步）'
+              : '尚未綁定 Cloudflare KV（僅暫存於本機，請於 Cloudflare 控制台綁定 WORDBANK_KV）'}
+          </span>
+        </div>
+        {onOpenPinPrompt && (
+          <button
+            type="button"
+            onClick={onOpenPinPrompt}
+            className="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-extrabold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            家長 PIN 鎖
+          </button>
+        )}
+      </div>
+
       {/* Top POS Filter Pills */}
       <div className="flex flex-wrap items-center gap-1.5">
         {POS_ORDER.map((p) => {
@@ -135,104 +204,122 @@ export const WordBankManager: React.FC<WordBankManagerProps> = ({
         </button>
       </div>
 
-      {/* Word List with Inline Edit & Delete */}
+      {/* Word List with Multi-Tag Edit, 1-click 日常核心 Toggle & Delete */}
       <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
         {filtered.length === 0 ? (
-          <div className="text-center text-xs text-slate-400 py-8">
-            找不到符合的單字
-          </div>
+          <div className="text-center text-xs text-slate-400 py-8">找不到符合的單字</div>
         ) : (
           filtered.map((w) => {
+            const wordTags = getWordTags(w);
+            const isCore = wordTags.includes(CORE_DAILY_TAG);
             const isEditing = editingId === w.id && editDraft;
+
             if (isEditing && editDraft) {
+              const draftTags = getWordTags(editDraft);
               return (
                 <div
                   key={w.id}
-                  className="p-2.5 rounded-2xl bg-amber-50 border-2 border-amber-300 flex flex-wrap items-center gap-1.5 text-xs"
+                  className="p-3 rounded-2xl bg-amber-50 border-2 border-amber-300 space-y-2 text-xs"
                 >
-                  <input
-                    value={editDraft.text}
-                    onChange={(e) => setEditDraft({ ...editDraft, text: e.target.value })}
-                    className="w-28 px-2 py-1 rounded-lg border border-amber-300 bg-white font-bold"
-                    placeholder="英文"
-                  />
-                  <input
-                    value={editDraft.zh}
-                    onChange={(e) => setEditDraft({ ...editDraft, zh: e.target.value })}
-                    className="w-20 px-2 py-1 rounded-lg border border-amber-300 bg-white"
-                    placeholder="中文"
-                  />
-                  <select
-                    value={editDraft.subTag || ''}
-                    onChange={(e) =>
-                      setEditDraft({ ...editDraft, subTag: e.target.value || undefined })
-                    }
-                    className="px-2 py-1 rounded-lg border border-amber-300 bg-white font-bold"
-                  >
-                    <option value="">無子標籤</option>
-                    {(subTags[editDraft.pos] || []).map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                  {editDraft.pos === 'subject' && (
-                    <select
-                      value={editDraft.bodyRig || 'biped'}
-                      onChange={(e) =>
-                        setEditDraft({
-                          ...editDraft,
-                          bodyRig: e.target.value as BodyRigType,
-                        })
-                      }
-                      className="px-2 py-1 rounded-lg border border-amber-300 bg-white font-bold"
-                    >
-                      <option value="biped">🧍兩腳</option>
-                      <option value="quadruped">🐾四腳</option>
-                    </select>
-                  )}
-                  {editDraft.pos === 'verb' && (
-                    <select
-                      value={editDraft.verbAction || 'bounce_on'}
-                      onChange={(e) =>
-                        setEditDraft({
-                          ...editDraft,
-                          verbAction: e.target.value as VerbActionType,
-                        })
-                      }
-                      className="px-2 py-1 rounded-lg border border-amber-300 bg-white font-bold"
-                    >
-                      <option value="consume">吃/舔</option>
-                      <option value="launch">踢/丟</option>
-                      <option value="affection">抱/親</option>
-                      <option value="chase">追跑</option>
-                      <option value="bounce_on">跳踩</option>
-                      <option value="paint">塗鴉</option>
-                      <option value="wash">洗刷</option>
-                      <option value="wear">戴頭上</option>
-                      <option value="sing_to">唱歌</option>
-                    </select>
-                  )}
-                  <div className="ml-auto flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={saveEdit}
-                      className="p-1.5 rounded-lg bg-emerald-500 text-white cursor-pointer"
-                      title="儲存"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingId(null);
-                        setEditDraft(null);
-                      }}
-                      className="p-1.5 rounded-lg bg-slate-200 text-slate-600 cursor-pointer"
-                      title="取消"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      value={editDraft.text}
+                      onChange={(e) => setEditDraft({ ...editDraft, text: e.target.value })}
+                      className="w-28 px-2 py-1 rounded-lg border border-amber-300 bg-white font-bold"
+                      placeholder="英文"
+                    />
+                    <input
+                      value={editDraft.zh}
+                      onChange={(e) => setEditDraft({ ...editDraft, zh: e.target.value })}
+                      className="w-24 px-2 py-1 rounded-lg border border-amber-300 bg-white"
+                      placeholder="中文"
+                    />
+                    {editDraft.pos === 'subject' && (
+                      <select
+                        value={editDraft.bodyRig || 'biped'}
+                        onChange={(e) =>
+                          setEditDraft({
+                            ...editDraft,
+                            bodyRig: e.target.value as BodyRigType,
+                          })
+                        }
+                        className="px-2 py-1 rounded-lg border border-amber-300 bg-white font-bold"
+                      >
+                        <option value="biped">兩腳</option>
+                        <option value="quadruped">四腳</option>
+                      </select>
+                    )}
+                    {editDraft.pos === 'verb' && (
+                      <select
+                        value={editDraft.verbAction || 'bounce_on'}
+                        onChange={(e) =>
+                          setEditDraft({
+                            ...editDraft,
+                            verbAction: e.target.value as VerbActionType,
+                          })
+                        }
+                        className="px-2 py-1 rounded-lg border border-amber-300 bg-white font-bold"
+                      >
+                        <option value="consume">吃/舔</option>
+                        <option value="launch">踢/丟</option>
+                        <option value="affection">抱/親</option>
+                        <option value="chase">追跑</option>
+                        <option value="bounce_on">跳踩</option>
+                        <option value="paint">塗鴉</option>
+                        <option value="wash">洗刷</option>
+                        <option value="wear">戴頭上</option>
+                        <option value="sing_to">唱歌</option>
+                        <option value="fly_with">飛翔</option>
+                        <option value="swim">游泳</option>
+                        <option value="sleep">睡覺</option>
+                        <option value="laugh">大笑</option>
+                        <option value="tumble">翻滾</option>
+                      </select>
+                    )}
+                    <div className="ml-auto flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={saveEdit}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        儲存
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(null);
+                          setEditDraft(null);
+                        }}
+                        className="p-1.5 rounded-lg bg-slate-200 text-slate-600 cursor-pointer"
+                        title="取消"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Multi-Tag Checkboxes */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-amber-200/70">
+                    <span className="text-[11px] font-bold text-amber-900">多重子標籤：</span>
+                    {(subTags[editDraft.pos] || []).map((t) => {
+                      const checked = draftTags.includes(t);
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => toggleDraftTag(t)}
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold border cursor-pointer transition ${
+                            checked
+                              ? 'bg-amber-500 text-white border-amber-600'
+                              : 'bg-white text-slate-600 border-amber-200 hover:border-amber-400'
+                          }`}
+                        >
+                          {checked ? '✓ ' : '+ '}
+                          {t}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               );
@@ -243,25 +330,42 @@ export const WordBankManager: React.FC<WordBankManagerProps> = ({
                 key={w.id}
                 className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 hover:border-slate-300 text-xs"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <DoodleIcon word={w} className="w-6 h-6 text-slate-800 shrink-0" />
                   <span className="font-extrabold text-slate-800">{w.text}</span>
                   <span className="text-slate-500">{w.zh}</span>
-                  {w.subTag && (
-                    <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-bold text-slate-600">
-                      {w.subTag}
+                  {wordTags.map((t) => (
+                    <span
+                      key={t}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        t === CORE_DAILY_TAG
+                          ? 'bg-amber-100 text-amber-900 border-amber-300'
+                          : 'bg-white text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {t}
                     </span>
-                  )}
-                  {w.grade && (
-                    <span className="text-[10px] font-bold text-slate-400">{w.grade}</span>
-                  )}
+                  ))}
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
+                    onClick={() => toggleWordCoreDaily(w)}
+                    title={isCore ? '從「日常核心」移出' : '加入「日常核心」'}
+                    className={`px-2 py-1 rounded-lg font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer border transition ${
+                      isCore
+                        ? 'bg-amber-400 text-amber-950 border-amber-500 hover:bg-amber-300'
+                        : 'bg-white text-slate-500 border-slate-200 hover:border-amber-300 hover:text-amber-700'
+                    }`}
+                  >
+                    <Star className={`w-3 h-3 ${isCore ? 'fill-current' : ''}`} />
+                    {isCore ? '核心' : '＋核心'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => startEdit(w)}
-                    title="編輯單字"
+                    title="編輯單字與多重標籤"
                     className="p-1.5 rounded-lg hover:bg-amber-100 text-slate-500 hover:text-amber-700 cursor-pointer"
                   >
                     <Pencil className="w-3.5 h-3.5" />

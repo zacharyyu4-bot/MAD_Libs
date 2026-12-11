@@ -2,6 +2,7 @@ node_modules
 dist
 .vercel
 .wrangler
+.local-sync.json
 .env
 .env.local
 *.log
